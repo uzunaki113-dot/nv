@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Văn phòng Đảng ủy xã Phong Mỹ - Nhắc Việc</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+body {
+  font-family: 'Inter', sans-serif;
+  background: linear-gradient(to bottom right, #b30000, #ffcc00);
+  min-height: 100vh;
+}
+.header-banner {
+  background: #b30000;
+  color: white;
+  padding: 16px;
+  border-radius: 12px;
+  text-align: center;
+  box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+}
+</style>
+</head>
+<body class="p-6">
+
+<div class="header-banner mb-6">
+  <h1 class="text-3xl font-bold">VĂN PHÒNG ĐẢNG ỦY XÃ PHONG MỸ</h1>
+  <p class="italic text-lg">Phần mềm quản lý và nhắc việc</p>
+</div>
+
+<!-- Thanh tìm kiếm và lọc -->
+<div class="mb-4 flex flex-wrap gap-2">
+  <input id="searchInput" type="text" placeholder="🔍 Tìm nhiệm vụ hoặc đơn vị..." class="flex-1 border p-2 rounded-lg shadow">
+  <select id="filterStatus" class="border p-2 rounded-lg shadow">
+    <option value="">-- Tất cả trạng thái --</option>
+    <option value="on-time">Còn hạn</option>
+    <option value="due-soon">Sắp đến hạn</option>
+    <option value="overdue">Quá hạn</option>
+    <option value="done">Hoàn thành</option>
+  </select>
+  <button id="exportExcel" class="bg-green-600 text-white px-3 rounded hover:bg-green-700">📊 Xuất Excel</button>
+  <button id="exportPDF" class="bg-red-600 text-white px-3 rounded hover:bg-red-700">📄 Xuất PDF</button>
+</div>
+
+<!-- Form thêm nhiệm vụ -->
+<form id="taskForm" class="bg-white p-4 rounded-2xl shadow mb-6">
+  <input type="hidden" id="editIndex">
+  <div class="grid md:grid-cols-2 gap-4">
+    <div>
+      <label class="block font-medium mb-1">Tên nhiệm vụ</label>
+      <input id="taskName" type="text" class="w-full border p-2 rounded" required>
+    </div>
+    <div>
+      <label class="block font-medium mb-1">Hạn hoàn thành</label>
+      <input id="taskDeadline" type="datetime-local" class="w-full border p-2 rounded" required>
+    </div>
+    <div>
+      <label class="block font-medium mb-1">Đơn vị được giao</label>
+      <input id="taskUnit" type="text" class="w-full border p-2 rounded">
+    </div>
+    <div>
+      <label class="block font-medium mb-1">Tệp đính kèm</label>
+      <input id="taskFile" type="file" class="w-full border p-2 rounded">
+    </div>
+  </div>
+  <button type="submit" class="mt-4 bg-blue-700 text-white px-4 py-2 rounded hover:bg-blue-800">💾 Lưu nhiệm vụ</button>
+</form>
+
+<!-- Danh sách nhiệm vụ -->
+<table class="w-full bg-white shadow rounded-xl overflow-hidden">
+  <thead class="bg-yellow-200 text-red-800 font-bold">
+    <tr>
+      <th class="p-2">STT</th>
+      <th class="p-2">Tên nhiệm vụ</th>
+      <th class="p-2">Đơn vị</th>
+      <th class="p-2">Tệp</th>
+      <th class="p-2">Còn lại (ngày)</th>
+      <th class="p-2">Trạng thái</th>
+      <th class="p-2">Hoàn thành</th>
+      <th class="p-2">Sửa / Xóa</th>
+    </tr>
+  </thead>
+  <tbody id="taskList"></tbody>
+</table>
+
+<script>
+const sounds = {
+  soon: new Audio('https://actions.google.com/sounds/v1/alarms/beep_short.ogg'),
+  overdue: new Audio('https://actions.google.com/sounds/v1/alarms/alarm_clock.ogg')
+};
+
+let tasks = JSON.parse(localStorage.getItem('tasks_v5') || '[]');
+const taskForm = document.getElementById('taskForm');
+const taskList = document.getElementById('taskList');
+const searchInput = document.getElementById('searchInput');
+const filterStatus = document.getElementById('filterStatus');
+
+function saveTasks() {
+  localStorage.setItem('tasks_v5', JSON.stringify(tasks));
+}
+
+function getStatus(task) {
+  const now = new Date();
+  const deadline = new Date(task.deadline);
+  const diff = (deadline - now) / (1000 * 60 * 60);
+  if (task.completed) return 'done';
+  if (diff <= 0) return 'overdue';
+  if (diff <= 24) return 'due-soon';
+  return 'on-time';
+}
+
+function getStatusText(status) {
+  return status === 'done' ? 'Hoàn thành' :
+         status === 'overdue' ? 'Quá hạn' :
+         status === 'due-soon' ? 'Sắp đến hạn' :
+         'Còn hạn';
+}
+
+function renderTasks(filterText = '', status = '') {
+  taskList.innerHTML = '';
+  tasks
+    .filter(task => {
+      const matchText = task.name.toLowerCase().includes(filterText.toLowerCase()) ||
+                        (task.unit || '').toLowerCase().includes(filterText.toLowerCase());
+      const matchStatus = !status || getStatus(task) === status;
+      return matchText && matchStatus;
+    })
+    .forEach((task, index) => {
+      const st = getStatus(task);
+      let color = 'bg-green-100 text-green-700';
+      let txt = getStatusText(st);
+      if (st === 'due-soon') color = 'bg-yellow-100 text-yellow-700';
+      if (st === 'overdue') color = 'bg-red-100 text-red-700';
+      if (st === 'done') color = 'bg-gray-200 text-gray-600';
+      const deadline = new Date(task.deadline);
+      const daysLeft = Math.ceil((deadline - new Date()) / (1000 * 60 * 60 * 24));
+      const row = document.createElement('tr');
+      row.innerHTML = `
+        <td class="border p-2 text-center">${index + 1}</td>
+        <td class="border p-2">${task.name}</td>
+        <td class="border p-2">${task.unit || '—'}</td>
+        <td class="border p-2">${task.fileName || '—'}</td>
+        <td class="border p-2 text-center">${daysLeft >= 0 ? daysLeft : 0}</td>
+        <td class="border p-2 text-center ${color} font-semibold">${txt}</td>
+        <td class="border p-2 text-center"><input type="checkbox" ${task.completed ? 'checked' : ''} onchange="toggleComplete(${index})"></td>
+        <td class="border p-2 text-center">
+          <button class="text-blue-600 font-bold" onclick="editTask(${index})">✏️</button>
+          <button class="text-red-500 font-bold ml-2" onclick="deleteTask(${index})">🗑️</button>
+        </td>`;
+      taskList.appendChild(row);
+    });
+}
+
+function toggleComplete(index) {
+  tasks[index].completed = !tasks[index].completed;
+  saveTasks();
+  renderTasks(searchInput.value, filterStatus.value);
+}
+
+function editTask(index) {
+  const t = tasks[index];
+  document.getElementById('taskName').value = t.name;
+  document.getElementById('taskDeadline').value = t.deadline.slice(0, 16);
+  document.getElementById('taskUnit').value = t.unit;
+  document.getElementById('editIndex').value = index;
+}
+
+function deleteTask(index) {
+  if (confirm('Xóa nhiệm vụ này?')) {
+    tasks.splice(index, 1);
+    saveTasks();
+    renderTasks(searchInput.value, filterStatus.value);
+  }
+}
+
+taskForm.addEventListener('submit', e => {
+  e.preventDefault();
+  const name = document.getElementById('taskName').value.trim();
+  const deadline = document.getElementById('taskDeadline').value;
+  if (!name || !deadline) return alert('Vui lòng nhập tên và hạn!');
+  const unit = document.getElementById('taskUnit').value.trim();
+  const file = document.getElementById('taskFile');
+  const fileName = file.files[0] ? file.files[0].name : '';
+  const editIndex = document.getElementById('editIndex').value;
+  const newTask = { name, deadline, unit, fileName, completed: false, notifiedSoon: false, notifiedOver: false };
+  if (editIndex === '') tasks.push(newTask);
+  else tasks[editIndex] = newTask;
+  saveTasks();
+  taskForm.reset();
+  document.getElementById('editIndex').value = '';
+  renderTasks(searchInput.value, filterStatus.value);
+});
+
+function exportToExcel() {
+  const data = tasks.map((t, i) => ({
+    STT: i + 1,
+    "Tên nhiệm vụ": t.name,
+    "Đơn vị": t.unit,
+    "Hạn": t.deadline,
+    "Tệp": t.fileName,
+    "Trạng thái": getStatusText(getStatus(t))
+  }));
+  const ws = XLSX.utils.json_to_sheet(data);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Nhiệm vụ");
+  XLSX.writeFile(wb, "DanhSachNhiemVu.xlsx");
+}
+
+function exportToPDF() {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  doc.setFont("Helvetica", "normal");
+  doc.text("Danh sách nhiệm vụ - Văn phòng Đảng ủy xã Phong Mỹ", 10, 10);
+  let y = 20;
+  tasks.forEach((t, i) => {
+    const text = `${i + 1}. ${t.name} (${t.unit || "—"}) - ${getStatusText(getStatus(t))}`;
+    doc.text(text, 10, y);
+    y += 8;
+    if (y > 280) { doc.addPage(); y = 20; }
+  });
+  doc.save("DanhSachNhiemVu.pdf");
+}
+
+function checkDeadlines() {
+  const now = new Date();
+  tasks.forEach(t => {
+    const hoursLeft = (new Date(t.deadline) - now) / (1000 * 60 * 60);
+    if (!t.completed) {
+      if (hoursLeft <= 24 && hoursLeft > 0 && !t.notifiedSoon) {
+        sounds.soon.play();
+        alert(`⚠️ Nhiệm vụ "${t.name}" sắp đến hạn!`);
+        t.notifiedSoon = true;
+      }
+      if (hoursLeft <= 0 && !t.notifiedOver) {
+        sounds.overdue.play();
+        alert(`❌ Nhiệm vụ "${t.name}" đã quá hạn!`);
+        t.notifiedOver = true;
+      }
+    }
+  });
+  saveTasks();
+  renderTasks(searchInput.value, filterStatus.value);
+}
+
+setInterval(checkDeadlines, 60000); // kiểm tra mỗi phút
+
+document.getElementById('exportExcel').addEventListener('click', exportToExcel);
+document.getElementById('exportPDF').addEventListener('click', exportToPDF);
+searchInput.addEventListener('input', () => renderTasks(searchInput.value, filterStatus.value));
+filterStatus.addEventListener('change', () => renderTasks(searchInput.value, filterStatus.value));
+
+renderTasks();
+checkDeadlines();
+</script>
+</body>
+</html>
